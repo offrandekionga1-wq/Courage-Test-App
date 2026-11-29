@@ -1,0 +1,61 @@
+name: APK Cadence
+
+on:
+  push:
+    branches: [claude/cadence]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Version (package.json) et notes (CHANGELOG.md)
+        run: |
+          VERSION=$(jq -r .version package.json)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          awk -v v="## v$VERSION" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          cat notes.md
+      - name: Dépendances
+        run: npm ci
+      - name: Application web
+        run: npm run build
+      - name: Copie dans le projet Android
+        run: npx cap sync android
+      - name: Compilation de l'APK
+        working-directory: android
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee ../build-log.txt
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk "Cadence-v$VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cadence-v${{ env.VERSION }}
+          path: Cadence-v${{ env.VERSION }}.apk
+      - name: Publication (page Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cadence-v${{ env.VERSION }}
+          name: Cadence v${{ env.VERSION }}
+          body_path: notes.md
+          files: Cadence-v${{ env.VERSION }}.apk
+          target_commitish: ${{ github.sha }}
+          make_latest: false
+      - name: Journal de compilation (en cas d'échec)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-log.txt

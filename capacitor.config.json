@@ -1,0 +1,11 @@
+{
+  "appId": "com.kionga.cadence",
+  "appName": "Cadence",
+  "webDir": "www",
+  "backgroundColor": "#0d0f13",
+  "android": { "backgroundColor": "#0d0f13" },
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_cadence", "iconColor": "#6E8BFF" },
+    "SystemBars": { "style": "DARK" }
+  }
+}
