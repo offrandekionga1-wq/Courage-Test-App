@@ -1,5 +1,5 @@
 // Planning : jour (heure par heure), semaine, mois. Suivi en direct d'une activité.
-import { S, save, cat, occurrences, setStatus, newEvent, pendingReview, REPEATS } from '../store.js';
+import { S, save, cat, occurrences, setStatus, newEvent, pendingReview, REPEATS, repeatLabel } from '../store.js';
 import {
   ymd, parseYmd, today, addDays, addMonths, startOfWeek, startOfMonth, daysInMonth, sameDay, toMin, fromMin, nowMin,
   fmtDur, fmtDateLong, fmtDateShort, weekLabel, monthLabel, DAYS_SHORT, DAYS_LETTER, esc, cap, sum, weekNumber,
@@ -343,6 +343,7 @@ export function editEvent(ev, init, occKey) {
       <label class="fld"><span>Répétition</span><select id="fr">${REPEATS.map(([v, l]) => `<option value="${v}" ${v === d.repeat ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="fld"><span>Rappel avant</span><select id="fm">${remindOpts.map(([v, l]) => `<option value="${v}" ${v === Number(d.remind || 0) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
+    <div id="rpx"></div>
     <label class="fld"><span>Notes</span><textarea id="fn" rows="2" placeholder="Détails, objectifs, ce qui a été fait…">${esc(d.notes)}</textarea></label>
     ${!isNew ? `<div class="fld"><span>Bilan ${ev.repeat !== 'none' ? 'du ' + fmtDateShort(parseYmd(key)) : ''}</span>${seg('fst', [['planned', 'Prévu'], ['done', 'Fait'], ['missed', 'Manqué']], status, 'wide')}</div>` : ''}
     ${!isNew && ev.repeat !== 'none' ? `<p class="hint">Les modifications d'horaire et d'intitulé s'appliquent à toute la série.</p>` : ''}
@@ -352,6 +353,44 @@ export function editEvent(ev, init, occKey) {
     </div>`,
     (el, close) => {
       let pick = d.cat, stPick = status;
+      // Options de répétition : jours choisis, intervalle, date de fin
+      const rp = { repeat: d.repeat || 'none', days: d.days ? [...d.days] : null, every: Number(d.every) || 1, until: d.until || '' };
+      const rpx = el.querySelector('#rpx');
+      const dateDay = () => parseYmd(el.querySelector('#fd').value || d.date).getDay();
+      const drawRp = () => {
+        if (rp.repeat === 'days' && (!rp.days || !rp.days.length)) rp.days = [dateDay()];
+        if (rp.repeat === 'none') return (rpx.innerHTML = '');
+        const order = [0, 1, 2, 3, 4, 5, 6].map((i) => (S.settings.weekStart + i) % 7);
+        const unit = rp.repeat === 'daily' ? 'jours' : 'semaines';
+        const evry = rp.repeat === 'weekdays' ? '' : `<label class="fld"><span>Fréquence</span><select id="rpe">${[1, 2, 3, 4, 5, 6, 7]
+          .map((n) => `<option value="${n}" ${n === rp.every ? 'selected' : ''}>${n === 1 ? (unit === 'jours' ? 'Chaque jour' : 'Chaque semaine') : `Tous les ${n} ${unit}`}</option>`)
+          .join('')}</select></label>`;
+        rpx.innerHTML = `${rp.repeat === 'days' ? `<div class="fld"><span>Jours concernés</span><div class="daypick">${order
+          .map((x) => `<button type="button" class="${rp.days.includes(x) ? 'on' : ''}" data-dw="${x}">${DAYS_SHORT[x].replace('.', '')}</button>`)
+          .join('')}</div></div>` : ''}
+          <div class="grid2">${evry || '<div></div>'}
+            <label class="fld"><span>Jusqu'au (facultatif)</span><input id="rpu" type="date" value="${rp.until}"></label></div>
+          <p class="hint">${icon('repeat', 14)} ${esc(repeatLabel({ ...rp, date: el.querySelector('#fd').value || d.date }))}${rp.until ? ` · jusqu'au ${esc(fmtDateShort(parseYmd(rp.until)))}` : ''}${ev && ev.skip && ev.skip.length ? ` · ${ev.skip.length} jour(s) sauté(s)` : ''}</p>`;
+        rpx.querySelectorAll('[data-dw]').forEach(
+          (b) =>
+            (b.onclick = () => {
+              const x = Number(b.dataset.dw);
+              rp.days = rp.days.includes(x) ? rp.days.filter((y) => y !== x) : [...rp.days, x];
+              if (!rp.days.length) rp.days = [x];
+              drawRp();
+            })
+        );
+        const e1 = rpx.querySelector('#rpe');
+        if (e1) e1.onchange = () => ((rp.every = Number(e1.value)), drawRp());
+        rpx.querySelector('#rpu').onchange = (e) => ((rp.until = e.target.value), drawRp());
+      };
+      el.querySelector('#fr').onchange = (e) => {
+        rp.repeat = e.target.value;
+        rp.every = 1;
+        drawRp();
+      };
+      el.querySelector('#fd').addEventListener('change', drawRp);
+      drawRp();
       bindChips(el, 'fc', (v) => (pick = v));
       bindSeg(el, 'fst', (v) => (stPick = v));
       el.querySelector('[data-save]').onclick = async () => {
@@ -361,7 +400,14 @@ export function editEvent(ev, init, occKey) {
         if (!date || !s || !e) return toast('Date et horaires requis');
         if (toMin(e) <= toMin(s)) return toast("L'heure de fin doit suivre l'heure de début");
         const remind = Number(el.querySelector('#fm').value);
-        const p = { title, cat: pick, date, start: s, end: e, repeat: el.querySelector('#fr').value, remind, notes: el.querySelector('#fn').value.trim() };
+        if (rp.until && rp.until < date) return toast('La date de fin doit suivre la date de début');
+        const rep = rp.repeat;
+        const p = {
+          title, cat: pick, date, start: s, end: e, repeat: rep, remind, notes: el.querySelector('#fn').value.trim(),
+          days: rep === 'days' ? [...rp.days].sort() : undefined,
+          every: rep === 'daily' || rep === 'weekly' || rep === 'days' ? rp.every : undefined,
+          until: rep !== 'none' && rp.until ? rp.until : undefined,
+        };
         let target = ev;
         if (isNew) target = newEvent(p);
         else Object.assign(ev, p);
@@ -386,7 +432,7 @@ export function editEvent(ev, init, occKey) {
           openSheet(
             'Supprimer',
             `<p class="muted">Cette activité se répète.</p>
-            <button class="btn ghost block" data-one>Seulement le ${esc(fmtDateShort(parseYmd(key)))}</button>
+            <button class="btn ghost block" data-one>Sauter seulement le ${esc(fmtDateShort(parseYmd(key)))}</button>
             <button class="btn ghost block" data-next>Celle-ci et les suivantes</button>
             <button class="btn danger block" data-all>Toute la série</button>`,
             (el2, close2) => {

@@ -1,5 +1,5 @@
 // Réglages : préférences, catégories, données.
-import { S, save, replaceAll, resetAll, ACTIVITY_COLORS } from '../store.js';
+import { S, save, replaceAll, resetAll, ACTIVITY_COLORS, uniqueColors } from '../store.js';
 import { esc, uid } from '../util.js';
 import { icon } from '../icons.js';
 import { openSheet, toast, confirmSheet, dot, seg, bindSeg } from '../ui.js';
@@ -105,8 +105,20 @@ function range(a, b) {
 
 const TITLES = { categories: "Catégories d'activités", expenseCats: 'Catégories de dépenses', incomeCats: 'Catégories de revenus' };
 
+function dupCount(list) {
+  const seen = new Set();
+  let n = 0;
+  for (const c of list) {
+    const k = (c.color || '').toLowerCase();
+    if (seen.has(k)) n++;
+    seen.add(k);
+  }
+  return n;
+}
+
 function catsSheet(key) {
-  const draw = () => `<div class="list">${S[key]
+  const dups = dupCount(S[key]);
+  const draw = () => `${dups ? `<button class="banner" data-uniq>${icon('layers', 18)}<span><b>${dups} catégorie${dups > 1 ? 's partagent' : ' partage'} une couleur</b><small>Toucher pour donner une couleur distincte à chacune</small></span></button>` : ''}<div class="list">${S[key]
     .map((c) => `<button class="li" data-c="${c.id}">${dot(c.color)}<span class="lt"><b>${esc(c.name)}</b></span>${icon('edit', 16)}</button>`)
     .join('')}</div>
   <button class="btn ghost block" data-add>${icon('plus', 16)} Nouvelle catégorie</button>`;
@@ -121,18 +133,28 @@ function catsSheet(key) {
         close();
         editCat(key, null);
       }
+      if (e.target.closest('[data-uniq]')) {
+        const n = uniqueColors(S[key]);
+        close();
+        save();
+        toast(`${n} couleur${n > 1 ? 's' : ''} modifiée${n > 1 ? 's' : ''}`);
+        catsSheet(key);
+      }
     });
   });
 }
 
 function editCat(key, c) {
   const isNew = !c;
-  const used = new Set(S[key].map((x) => x.color));
+  const used = new Set(S[key].filter((x) => x !== c).map((x) => (x.color || '').toLowerCase()));
   let color = c ? c.color : ACTIVITY_COLORS.find((x) => !used.has(x)) || ACTIVITY_COLORS[0];
+  const custom = !ACTIVITY_COLORS.includes((color || '').toLowerCase());
   openSheet(
     isNew ? 'Nouvelle catégorie' : 'Catégorie',
     `<label class="fld"><span>Nom</span><input id="cn" value="${esc(c ? c.name : '')}" maxlength="30"></label>
-    <div class="fld"><span>Couleur</span><div class="swatches">${ACTIVITY_COLORS.map((x) => `<button type="button" class="sw ${x === color ? 'on' : ''}" data-col="${x}" style="background:${x}" aria-label="${x}"></button>`).join('')}</div></div>
+    <div class="fld"><span>Couleur <small class="muted">— les couleurs atténuées sont déjà prises</small></span>
+      <div class="swatches big">${ACTIVITY_COLORS.map((x) => `<button type="button" class="sw ${x === color ? 'on' : ''} ${used.has(x) ? 'taken' : ''}" data-col="${x}" style="background:${x}" aria-label="${x}"></button>`).join('')}</div>
+      <label class="custom-col"><input type="color" id="cc" value="${color}"><span>Couleur personnalisée${custom ? ' (choisie)' : ''}</span></label></div>
     <div class="row-btns">
       ${!isNew && S[key].length > 1 ? `<button class="btn ghost danger-t" data-del>${icon('trash', 16)} Supprimer</button>` : ''}
       <button class="btn primary" data-save>Enregistrer</button>
@@ -142,8 +164,13 @@ function editCat(key, c) {
         const b = e.target.closest('[data-col]');
         if (!b) return;
         color = b.dataset.col;
+        el.querySelector('#cc').value = color;
         el.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b));
       });
+      el.querySelector('#cc').oninput = (e) => {
+        color = e.target.value;
+        el.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x.dataset.col === color));
+      };
       el.querySelector('[data-save]').onclick = () => {
         const name = el.querySelector('#cn').value.trim();
         if (!name) return toast('Donne un nom');

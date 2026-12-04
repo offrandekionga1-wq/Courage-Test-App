@@ -1,10 +1,35 @@
 // Données locales (hors ligne) : planning, catégories, finances, réglages.
-import { uid, ymd, parseYmd, addDays, toMin, today } from './util.js';
+import { uid, ymd, parseYmd, addDays, toMin, today, startOfWeek } from './util.js';
 
 const KEY = 'cadence.data.v1';
 
 // Palette catégorielle validée (fond sombre) : ordre fixe, gris pour « Autre »
-export const ACTIVITY_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263', '#8a8f98', '#5d6470'];
+// 32 couleurs : la palette de base (8 teintes) puis des variantes claires, profondes et complémentaires
+export const ACTIVITY_COLORS = [
+  '#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263',
+  '#6fb3ff', '#ff9a5c', '#3fd6b4', '#f2c94c', '#ff8cc0', '#7ed957', '#c4b5ff', '#ff9e9e',
+  '#1d5fb8', '#b5471a', '#00796b', '#9c6b00', '#a8306a', '#2e7d32', '#6a4fc9', '#b83b3b',
+  '#22b8cf', '#c77dff', '#a3a948', '#b9925a', '#7a5c45', '#8a8f98', '#5d6470', '#d5d9e0',
+];
+
+/** Donne une couleur différente à chaque catégorie d'une liste (garde la première de chaque doublon) */
+export function uniqueColors(list) {
+  const used = new Set();
+  let changed = 0;
+  for (const c of list) {
+    const k = (c.color || '').toLowerCase();
+    if (k && !used.has(k)) {
+      used.add(k);
+      continue;
+    }
+    const free = ACTIVITY_COLORS.find((x) => !used.has(x));
+    if (!free) break;
+    c.color = free;
+    used.add(free);
+    changed++;
+  }
+  return changed;
+}
 
 function defaults() {
   return {
@@ -121,9 +146,10 @@ export function account(id) {
 
 export const REPEATS = [
   ['none', 'Une fois'],
-  ['daily', 'Chaque jour'],
+  ['daily', 'Tous les jours'],
   ['weekdays', 'Du lundi au vendredi'],
-  ['weekly', 'Chaque semaine'],
+  ['weekly', 'Chaque semaine (même jour)'],
+  ['days', 'Certains jours de la semaine'],
 ];
 
 function occursOn(ev, date) {
@@ -131,17 +157,47 @@ function occursOn(ev, date) {
   if (key < ev.date) return false;
   if (ev.until && key > ev.until) return false;
   if (ev.skip && ev.skip.includes(key)) return false;
+  const every = Math.max(1, Number(ev.every) || 1);
+  const start = parseYmd(ev.date);
   switch (ev.repeat) {
     case 'daily':
-      return true;
+      return Math.round((date - start) / 86400000) % every === 0;
     case 'weekdays': {
       const d = date.getDay();
       return d >= 1 && d <= 5;
     }
     case 'weekly':
-      return date.getDay() === parseYmd(ev.date).getDay();
+    case 'days': {
+      const days = ev.repeat === 'weekly' || !ev.days || !ev.days.length ? [start.getDay()] : ev.days;
+      if (!days.includes(date.getDay())) return false;
+      if (every === 1) return true;
+      const ws = S.settings.weekStart;
+      const weeks = Math.round((startOfWeek(date, ws) - startOfWeek(start, ws)) / (7 * 86400000));
+      return weeks % every === 0;
+    }
     default:
       return key === ev.date;
+  }
+}
+
+/** Description lisible de la répétition */
+export function repeatLabel(ev) {
+  const every = Math.max(1, Number(ev.every) || 1);
+  const names = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+  switch (ev.repeat) {
+    case 'daily':
+      return every === 1 ? 'Tous les jours' : `Tous les ${every} jours`;
+    case 'weekdays':
+      return 'Du lundi au vendredi';
+    case 'weekly':
+    case 'days': {
+      const ws = S.settings.weekStart;
+      const days = (ev.repeat === 'weekly' || !ev.days?.length ? [parseYmd(ev.date).getDay()] : ev.days).slice().sort((a, b) => ((a - ws + 7) % 7) - ((b - ws + 7) % 7));
+      const w = every === 1 ? 'Chaque semaine' : `Toutes les ${every} semaines`;
+      return `${w} : ${days.map((d) => names[d]).join(', ')}`;
+    }
+    default:
+      return 'Une fois';
   }
 }
 
@@ -196,6 +252,9 @@ export function newEvent(p) {
     start: p.start,
     end: p.end,
     repeat: p.repeat || 'none',
+    days: p.days,
+    every: p.every,
+    until: p.until,
     remind: p.remind ?? 0,
     notes: p.notes || '',
     status: p.status || 'planned',
